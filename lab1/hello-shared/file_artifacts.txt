@@ -1,0 +1,63 @@
+================================================================================
+file_artifacts.txt - Lab 1 deliverable 3
+`file` output for both cross-compiled artifacts: hello and libmessage.so
+
+Target : Raspberry Pi 5 (Cortex-A76), AArch64
+Host   : x86_64 Ubuntu (where `file` was run)
+Output : real and unedited, from the current clean build
+         (build.log ends with "Build exit status: 0")
+================================================================================
+
+$ file hello libmessage.so
+hello:         ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=32260d30b4c0a817e4ae5e76e50690e46faf1bd3, for GNU/Linux 3.7.0, with debug_info, not stripped
+libmessage.so: ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV), dynamically linked, BuildID[sha1]=f6caceb8e2b33022c5437023c2c8e46066ab516c, with debug_info, not stripped
+
+Explanation
+-----------
+`file` identifies a file by reading its header. The parts that matter:
+
+hello
+- "ELF 64-bit LSB"              : 64-bit ELF, little-endian (as the Pi 5 runs).
+- "pie executable"              : a program you can run. It is Position-
+                                  Independent (PIE), so the loader can place it
+                                  at any address (ASLR).
+- "ARM aarch64"                 : machine code for 64-bit ARM, NOT x86_64. This
+                                  proves the cross toolchain was used.
+- "dynamically linked"          : uses shared libraries at run time
+                                  (libmessage.so and libc.so.6).
+- "interpreter /lib/ld-linux-aarch64.so.1"
+                                : the AArch64 dynamic loader that starts hello
+                                  on the Pi and loads its libraries.
+- "for GNU/Linux 3.7.0"         : minimum kernel version the C library expects.
+- "with debug_info, not stripped": built with -g; symbols kept, for gdb-multiarch.
+
+libmessage.so
+- "ELF 64-bit LSB shared object": a shared library (ELF type DYN), built with
+                                  -shared from the -fPIC object message.o. It
+                                  is loaded by other programs, not run directly.
+- "ARM aarch64"                 : same target architecture as hello, as
+                                  required for the loader to combine them.
+- "dynamically linked"          : it has its own dependency (libc.so.6).
+- No "interpreter"              : expected. Only executables name a loader;
+                                  a library is loaded BY the interpreter of
+                                  the program that uses it.
+
+Both
+- BuildID[sha1]                 : a unique fingerprint of this build. It ties
+                                  this output to the exact binaries submitted
+                                  (and matches the other evidence files).
+
+Cross-check: host architecture vs artifact architecture
+
+$ uname -m
+x86_64
+
+$ ./hello
+/bin/bash: line 57: ./hello: cannot execute binary file: Exec format error
+(exit status: 126)
+
+The host is x86_64, but both artifacts are ARM aarch64, so the host kernel
+refuses to run hello ("Exec format error", exit status 126). This is expected
+for a cross-compiled binary. It must run on the Raspberry Pi 5.
+
+================================================================================

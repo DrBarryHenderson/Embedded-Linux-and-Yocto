@@ -1,0 +1,98 @@
+================================================================================
+readelf_output_dependencies.txt - Lab 1 deliverable 4
+Relevant readelf output: (1) dependencies, (2) symbols, (3) runtime search path
+
+Target : Raspberry Pi 5 (Cortex-A76), AArch64
+Tools  : aarch64-linux-gnu-readelf (Ubuntu binutils-aarch64-linux-gnu), on the x86_64 host
+Output : real and unedited, filtered with grep to the relevant lines only.
+         The full readelf dumps are in notes.md ("Raw verification output").
+Build  : hello 32260d30..., libmessage.so f6caceb8...
+================================================================================
+
+POINT 1 - DEPENDENCIES: which shared libraries does each file need?
+
+$ aarch64-linux-gnu-readelf -d hello | grep NEEDED
+ 0x0000000000000001 (NEEDED)             Shared library: [libmessage.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+
+$ aarch64-linux-gnu-readelf -d libmessage.so | grep -E 'NEEDED|SONAME'
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000000e (SONAME)             Library soname: [libmessage.so]
+
+Explanation (point 1)
+---------------------
+- `readelf -d` prints the DYNAMIC section, which the loader on the Pi reads at
+  start-up. Each NEEDED entry names one shared library that must be loaded.
+- hello NEEDED [libmessage.so]: the executable depends on our library. This
+  was recorded by linking with `-L. -lmessage`. ld stored the library's NAME
+  only, and did not copy the code of print_message into hello.
+- That name comes from the library's SONAME [libmessage.so], set by
+  `-Wl,-soname,libmessage.so`. ld copies a library's SONAME into the NEEDED
+  entry of every program linked against it.
+- hello NEEDED [libc.so.6]: the C library, needed for program start-up
+  (__libc_start_main).
+- libmessage.so NEEDED [libc.so.6]: the library itself needs the C library,
+  because message.c's output routine (puts, see point 2) lives there.
+- Dependency chain: hello -> libmessage.so -> libc.so.6, and hello -> libc.so.6.
+
+================================================================================
+
+POINT 2 - SYMBOLS: where is print_message undefined, and where is it defined?
+
+$ aarch64-linux-gnu-readelf --dyn-syms -W hello | grep -E 'Num:|print_message'
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+     6: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND print_message
+
+$ aarch64-linux-gnu-readelf --dyn-syms -W libmessage.so | grep -E 'Num:|print_message|puts'
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+     6: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND puts@GLIBC_2.17 (2)
+     8: 0000000000000620    12 FUNC    GLOBAL DEFAULT   11 print_message
+
+Explanation (point 2)
+---------------------
+- `--dyn-syms` prints the symbols each file imports or exports at run time.
+  The Ndx column says where a symbol lives: UND = undefined in this file (it
+  must come from another loaded file); a number = the section in this file
+  that contains it.
+- hello: print_message is UND (value 0, size 0). main() calls it, but its code
+  is not in hello. This proves message.c was not compiled into the executable.
+- libmessage.so: print_message is DEFINED in section 11 (.text, the code), at
+  offset 0x620, 12 bytes long, GLOBAL/DEFAULT so other files can use it. When
+  hello starts, the loader matches hello's UND entry to this definition.
+- libmessage.so: puts@GLIBC_2.17 is UND, supplied by libc.so.6 (point 1).
+  message.c calls printf("Hello from a shared library!\n"), but the string has
+  no % conversions and ends in '\n', so GCC replaced it with the equivalent,
+  cheaper puts(). GLIBC_2.17 is the base glibc symbol version for AArch64,
+  so any 64-bit Raspberry Pi OS provides it.
+
+================================================================================
+
+POINT 3 - RUNTIME SEARCH PATH: where will the loader look for libmessage.so on the Pi?
+
+$ aarch64-linux-gnu-readelf -d hello | grep -E 'RPATH|RUNPATH'
+ 0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN]
+
+$ aarch64-linux-gnu-readelf -l hello | grep -i interpreter
+      [Requesting program interpreter: /lib/ld-linux-aarch64.so.1]
+
+Explanation (point 3)
+---------------------
+- The program interpreter /lib/ld-linux-aarch64.so.1 is the dynamic loader on
+  the Pi. It loads the NEEDED libraries (point 1) and resolves the UND
+  symbols (point 2). RUNPATH tells it WHERE to look for them.
+- RUNPATH [$ORIGIN] is stored inside hello. The loader replaces $ORIGIN at run
+  time with the directory containing hello, so hello and libmessage.so copied
+  into the same directory on the Pi (any directory) work with no
+  LD_LIBRARY_PATH and no installation into /usr/lib.
+- No absolute host path (/home/.../hello-shared) is recorded. That path would
+  not exist on the Pi.
+- It is RUNPATH, not the legacy RPATH, because of `-Wl,--enable-new-dtags`.
+  LD_LIBRARY_PATH is searched before RUNPATH, so a user can still override it
+  for testing.
+- The literal [$ORIGIN] proves the quoting worked: the Makefile's '$$ORIGIN'
+  became $ORIGIN after make, the single quotes stopped the shell expanding it,
+  and ld stored it unchanged.
+- Build time vs run time: `-L.` only helped ld find the library on the PC and
+  is not recorded in hello. RUNPATH is what the loader uses on the Pi.
+
+================================================================================

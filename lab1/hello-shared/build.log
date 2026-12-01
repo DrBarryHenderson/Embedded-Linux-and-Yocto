@@ -1,0 +1,12 @@
+CROSS_COMPILE=aarch64-linux-gnu-
+aarch64-linux-gnu-gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+Copyright (C) 2025 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+rm -f hello libmessage.so main.o message.o main.d message.d
+aarch64-linux-gnu-gcc -MMD -MP -mcpu=cortex-a76 -O2 -Wall -Wextra -g -c main.c -o main.o
+aarch64-linux-gnu-gcc -MMD -MP -mcpu=cortex-a76 -O2 -Wall -Wextra -g -fPIC -c message.c -o message.o
+aarch64-linux-gnu-gcc -mcpu=cortex-a76 -O2 -Wall -Wextra -g -shared -Wl,-soname,libmessage.so -Wl,--no-undefined message.o -o libmessage.so
+aarch64-linux-gnu-gcc -mcpu=cortex-a76 -O2 -Wall -Wextra -g main.o -L. -lmessage -Wl,--enable-new-dtags -Wl,-rpath,'$ORIGIN' -o hello
+Build exit status: 0

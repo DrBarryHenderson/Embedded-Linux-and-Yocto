@@ -1,0 +1,73 @@
+# commands.txt - Lab 1: reproduce the cross build and the host-side checks
+#
+# Ordered, non-interactive commands. Run them FROM THE PROJECT DIRECTORY
+# (the folder holding Makefile, main.c, message.c and message.h)
+# Example command line to run:   bash commands.txt
+# Every line can also be pasted into an interactive bash shell one at a time.
+#
+# Prerequisite (installed once, needs sudo, so it is NOT run here):
+#     sudo apt install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu gdb-multiarch
+
+# --- 1. Environment setup ---------------------------------------------------
+
+# Select the ARM-64 bit AArch64 cross toolchain for the Pi 5; the Makefile picks this up via ?=
+export CROSS_COMPILE=aarch64-linux-gnu-
+
+# Check the cross tools exist before building; stop with a clear message if not
+command -v "${CROSS_COMPILE}gcc" "${CROSS_COMPILE}readelf" "${CROSS_COMPILE}objdump" || { echo "ERROR: cross toolchain missing" >&2; exit 1; }
+
+# --- 2. Clean build, captured in build.log (recipe from the lab brief) -------
+
+# Record the prefix and compiler version, clean, then build; 2>&1 captures warnings too
+{
+    printf 'CROSS_COMPILE=%s\n' "$CROSS_COMPILE"
+    "${CROSS_COMPILE}gcc" --version &&
+    make clean &&
+    make
+} 2>&1 | tee build.log
+
+# PIPESTATUS[0] is the exit status of the { ... } group, not of tee
+build_status=${PIPESTATUS[0]}
+printf 'Build exit status: %d\n' "$build_status" | tee -a build.log
+
+# Stop here if the build failed; the checks below would be meaningless
+test "$build_status" -eq 0 || exit 1
+
+# --- 3. Architecture and ELF type --------------------------------------------
+
+# Expect: hello = "ELF 64-bit LSB pie executable, ARM aarch64"
+#         libmessage.so = "ELF 64-bit LSB shared object, ARM aarch64"
+file hello libmessage.so
+
+# --- 4. Dynamic section: dependencies and runtime search path ----------------
+
+# Expect: NEEDED [libmessage.so], NEEDED [libc.so.6], RUNPATH [$ORIGIN] (literal)
+"${CROSS_COMPILE}readelf" -d hello
+
+# Expect: SONAME [libmessage.so], NEEDED [libc.so.6]
+"${CROSS_COMPILE}readelf" -d libmessage.so
+
+# --- 5. Dynamic symbols ------------------------------------------------------
+
+# Expect: print_message is UND (undefined) in hello
+"${CROSS_COMPILE}readelf" --dyn-syms -W hello
+
+# Expect: print_message DEFINED (numeric Ndx) in libmessage.so; puts@GLIBC_2.17 UND
+# (GCC turned printf("...\n") into puts, which libc.so.6 supplies)
+"${CROSS_COMPILE}readelf" --dyn-syms -W libmessage.so
+
+# --- 6. Program interpreter (the target's dynamic loader) --------------------
+
+# Expect: [Requesting program interpreter: /lib/ld-linux-aarch64.so.1]
+"${CROSS_COMPILE}readelf" -l hello
+
+# --- 7. Proof the library code is NOT linked into hello ----------------------
+
+# Expect only print_message@plt (a stub plus the call to it), no <print_message>: body
+"${CROSS_COMPILE}objdump" -d hello | grep -E 'print_message'
+
+# --- 8. Host execution check (expected to fail on x86_64) --------------------
+
+# Expect "Exec format error" (exit 126). A host with qemu-user binfmt installed may run it
+# instead, so a failure here must not stop the script.
+./hello || echo "Host run failed as expected (exit $?): aarch64 binary on $(uname -m) host"
